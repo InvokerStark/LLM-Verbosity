@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Constrained RL (Primal-Dual GRPO) 技术文档</title>
+<style>
+  :root { --bg: #f8f9fa; --card: #fff; --border: #dee2e6; --accent: #2563eb; --text: #1a1a2e; --muted: #6c757d; --code-bg: #f1f3f5; --green: #16a34a; --red: #dc2626; --orange: #ea580c; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); line-height: 1.7; padding: 2rem; }
+  .container { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 1.8rem; margin-bottom: 0.5rem; color: var(--accent); }
+  h2 { font-size: 1.35rem; margin: 2rem 0 1rem; padding-bottom: 0.4rem; border-bottom: 2px solid var(--accent); color: var(--accent); }
+  h3 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; color: var(--text); }
+  .subtitle { color: var(--muted); margin-bottom: 2rem; font-size: 0.95rem; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1.2rem 1.5rem; margin-bottom: 1.2rem; }
+  table { width: 100%; border-collapse: collapse; margin: 0.8rem 0; font-size: 0.9rem; }
+  th, td { padding: 0.5rem 0.8rem; border: 1px solid var(--border); text-align: left; }
+  th { background: var(--code-bg); font-weight: 600; white-space: nowrap; }
+  td:first-child { white-space: nowrap; }
+  code { background: var(--code-bg); padding: 0.15rem 0.4rem; border-radius: 3px; font-size: 0.88em; font-family: 'SF Mono', 'Fira Code', monospace; }
+  pre { background: #1e293b; color: #e2e8f0; padding: 1rem 1.2rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; line-height: 1.6; margin: 0.8rem 0; }
+  pre code { background: none; padding: 0; color: inherit; }
+  .formula { background: #eff6ff; border-left: 4px solid var(--accent); padding: 1rem 1.2rem; border-radius: 0 6px 6px 0; margin: 0.8rem 0; font-family: 'SF Mono', monospace; font-size: 0.9rem; line-height: 1.8; }
+  .note { background: #fefce8; border-left: 4px solid var(--orange); padding: 0.8rem 1rem; border-radius: 0 6px 6px 0; margin: 0.8rem 0; font-size: 0.9rem; }
+  .flow { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem; margin: 1rem 0; font-size: 0.9rem; }
+  .flow-box { background: var(--accent); color: #fff; padding: 0.4rem 0.8rem; border-radius: 6px; white-space: nowrap; }
+  .flow-arrow { color: var(--muted); font-size: 1.2rem; }
+  .flow-file { color: var(--muted); font-size: 0.78rem; display: block; }
+  .tag { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.78rem; font-weight: 600; }
+  .tag-green { background: #dcfce7; color: var(--green); }
+  .tag-red { background: #fee2e2; color: var(--red); }
+  .tag-gray { background: #f1f3f5; color: var(--muted); }
+  .mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; margin: 1rem 0; }
+  .mode-card { border: 2px solid var(--border); border-radius: 8px; padding: 1rem; }
+  .mode-card.active { border-color: var(--accent); background: #f0f6ff; }
+  .mode-title { font-weight: 700; margin-bottom: 0.5rem; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>Constrained RL (Primal-Dual GRPO)</h1>
+<p class="subtitle">代码复杂度压缩训练 &mdash; Lagrangian 约束框架技术文档</p>
+
+<!-- ===== 数据流总览 ===== -->
+<h2>一、数据流总览</h2>
+<div class="card">
+  <div class="flow">
+    <div><div class="flow-box">启动脚本</div><span class="flow-file">a100_run_code_complexity.sh</span></div>
+    <span class="flow-arrow">&rarr;</span>
+    <div><div class="flow-box">数据加载 + 复杂度注入</div><span class="flow-file">rl_dataset.py</span></div>
+    <span class="flow-arrow">&rarr;</span>
+    <div><div class="flow-box">单样本打分</div><span class="flow-file">code_complexity.py</span></div>
+    <span class="flow-arrow">&rarr;</span>
+    <div><div class="flow-box">reward 组装（含复杂度）</div><span class="flow-file">index_prime.py</span></div>
+    <span class="flow-arrow">&rarr;</span>
+    <div><div class="flow-box">&lambda; 加权 + 双变量更新</div><span class="flow-file">ray_trainer.py</span></div>
+    <span class="flow-arrow">&rarr;</span>
+    <div><div class="flow-box">GRPO Advantage</div><span class="flow-file">core_algos.py</span></div>
+  </div>
+</div>
+
+<!-- ===== 三种模式 ===== -->
+<h2>二、三种运行模式</h2>
+<div class="mode-grid">
+  <div class="mode-card">
+    <div class="mode-title">模式 1：固定权重 + 全局 sigmoid</div>
+    <table>
+      <tr><td><code>constraint.enable</code></td><td><code>false</code></td></tr>
+      <tr><td><code>compress_rates</code></td><td><code>null</code></td></tr>
+    </table>
+    <p style="font-size:0.88rem; margin-top:0.5rem;">
+      <code>score = format + answer + answer &times; (0.2&middot;cc + 0.3&middot;sloc + 0.5&middot;cog)</code><br>
+      sigmoid 锚点来自 <code>sigmoid_anchors</code> 配置或硬编码默认值
+    </p>
+  </div>
+  <div class="mode-card">
+    <div class="mode-title">模式 2：固定权重 + per-sample sigmoid</div>
+    <table>
+      <tr><td><code>constraint.enable</code></td><td><code>false</code></td></tr>
+      <tr><td><code>compress_rates</code></td><td><code>[0.8, 0.6, 0.4]</code></td></tr>
+    </table>
+    <p style="font-size:0.88rem; margin-top:0.5rem;">
+      同模式 1 公式，但 sigmoid 的 low/high 来自每题数据的随机压缩阈值，且 prompt 注入复杂度要求文本
+    </p>
+  </div>
+  <div class="mode-card active">
+    <div class="mode-title">模式 3：Constrained（Lagrangian） <span class="tag tag-green">当前</span></div>
+    <table>
+      <tr><td><code>constraint.enable</code></td><td><code>true</code></td></tr>
+      <tr><td><code>compress_rates</code></td><td><code>null</code> 或有值</td></tr>
+      <tr><td><code>overlong_buffer.enable</code></td><td><code>true</code></td></tr>
+    </table>
+    <p style="font-size:0.88rem; margin-top:0.5rem;">
+      <strong>reward = 格式 + 复杂度 + 长度</strong>，<strong>约束 = 答案正确率</strong><br>
+      复杂度各项等权平分，答案正确性通过单个 &lambda;<sub>answer</sub> 自适应约束
+    </p>
+  </div>
+</div>
+<div class="note">
+  <strong>模式互斥逻辑：</strong><code>compress_rates=null</code> 时 sigmoid 锚点读 <code>sigmoid_anchors</code> 配置；<code>compress_rates</code> 有值时锚点来自 per-sample 随机计算，<code>sigmoid_anchors</code> 不生效。
+</div>
+
+<!-- ===== 核心设计 ===== -->
+<h2>三、Constrained 模式核心设计</h2>
+<div class="card">
+  <h3 style="margin-top:0;">设计思路：反转 reward/constraint</h3>
+  <p>传统做法是把正确性当 reward、复杂度当 constraint。但代码压缩训练的核心目标是<strong>降低复杂度</strong>，正确率是"不能丢太多"的保底约束。因此我们反转：</p>
+
+  <table style="margin-top:1rem;">
+    <tr><th></th><th>Reward（直接优化）</th><th>Constraint（&lambda; 自适应）</th></tr>
+    <tr>
+      <td><strong>当前设计</strong></td>
+      <td>format + (1/n)&middot;&Sigma;(复杂度 reward) + len_score</td>
+      <td>answer_score &ge; b<sub>answer</sub></td>
+    </tr>
+    <tr>
+      <td style="color:var(--muted);">旧设计（已弃用）</td>
+      <td style="color:var(--muted);">format + answer</td>
+      <td style="color:var(--muted);">cc/sloc/cog/len 各自独立约束（4 个 &lambda;）</td>
+    </tr>
+  </table>
+
+  <div class="note" style="margin-top:1rem;">
+    <strong>好处：</strong>
+    <ul style="margin:0.3rem 0 0 1.2rem; font-size:0.9rem;">
+      <li>模型直接被奖励降低复杂度，梯度信号更直接</li>
+      <li>只需维护 1 个 &lambda;（答案约束），而非 4 个，训练更稳定</li>
+      <li>&lambda;<sub>answer</sub> 自动调节：答案正确率低于 b<sub>answer</sub> 时 &lambda; 增大，拉回正确率</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ===== 参数表 ===== -->
+<h2>四、当前脚本参数</h2>
+
+<h3>4.1 Constraint 框架参数</h3>
+<div class="card">
+<table>
+  <tr><th>参数</th><th>当前值</th><th>含义</th></tr>
+  <tr><td><code>constraint.enable</code></td><td><code>true</code></td><td>启用 Lagrangian 约束框架</td></tr>
+  <tr><td><code>constraint.enabled_metrics</code></td><td><code>[cc, cog]</code></td><td>启用哪些复杂度指标作为 reward（子集选择）</td></tr>
+  <tr><td><code>constraint.b_answer</code></td><td><code>0.8</code></td><td>答案正确率目标基线</td></tr>
+  <tr><td><code>constraint.init_lambda</code></td><td><code>0.1</code></td><td>&lambda;<sub>answer</sub> 初始值</td></tr>
+  <tr><td><code>constraint.lambda_lr</code></td><td><code>0.01</code></td><td>&lambda; 更新步长 &eta;</td></tr>
+  <tr><td><code>constraint.lambda_max</code></td><td><code>5.0</code></td><td>&lambda; 上界</td></tr>
+  <tr><td><code>constraint.delay_steps</code></td><td><code>0</code></td><td>前 N 步不更新 &lambda;（当前不延迟）</td></tr>
+</table>
+</div>
+
+<h3>4.2 复杂度相关参数</h3>
+<div class="card">
+<table>
+  <tr><th>参数</th><th>当前值</th><th>含义</th></tr>
+  <tr><td><code>complexity_compress_rates</code></td><td><code>null</code></td><td>不注入 per-sample 阈值，使用全局 sigmoid</td></tr>
+  <tr><td><code>complexity_reward_mode</code></td><td><code>sigmoid</code></td><td>compress_rates=null 时不生效（全局分支固定 sigmoid）</td></tr>
+  <tr><td><code>complexity_sigmoid_anchors</code></td><td><code>[2,8,5,25,2,12]</code></td><td>全局 sigmoid 锚点 [cc_low, cc_high, sloc_low, sloc_high, cog_low, cog_high]</td></tr>
+</table>
+</div>
+
+<h3>4.3 长度控制参数</h3>
+<div class="card">
+<table>
+  <tr><th>参数</th><th>当前值</th><th>含义</th></tr>
+  <tr><td><code>overlong_buffer.enable</code></td><td><code>True</code></td><td>开启长度 reward 计算</td></tr>
+  <tr><td><code>overlong_buffer.len</code></td><td><code>4096</code></td><td>缓冲区长度</td></tr>
+  <tr><td><code>overlong_buffer.penalty_factor</code></td><td><code>0.5</code></td><td>constraint 模式下不生效，保留供模式切换</td></tr>
+  <tr><td><code>max_response_length</code></td><td><code>20480</code></td><td>最大响应长度</td></tr>
+</table>
+</div>
+
+<h3>4.4 Checkpoint 转换参数</h3>
+<div class="card">
+<table>
+  <tr><th>参数</th><th>当前值</th><th>含义</th></tr>
+  <tr><td><code>trainer.convert_ckpt_dir</code></td><td><code>/data/models</code></td><td>HF 格式模型输出根目录，null 不转换</td></tr>
+  <tr><td><code>trainer.convert_ckpt_freq</code></td><td><code>1</code></td><td>每 N 次 save 自动转 HF 格式，-1 不转换</td></tr>
+</table>
+</div>
+
+<!-- ===== 各指标计算 ===== -->
+<h2>五、各指标计算详解</h2>
+
+<h3>5.1 格式得分</h3>
+<div class="card">
+  <table>
+    <tr><th>分项</th><th>取值</th><th>条件</th></tr>
+    <tr><td><code>format_score</code></td><td>{-1, 0}</td><td><code>&lt;think&gt;</code> 标签合法且有代码块 &rarr; 0，否则 &rarr; -1</td></tr>
+  </table>
+</div>
+
+<h3>5.2 答案得分</h3>
+<div class="card">
+  <table>
+    <tr><th>分项</th><th>取值</th><th>条件</th></tr>
+    <tr><td><code>answer_score</code></td><td>{0, 1}</td><td>全部测试用例通过 &rarr; 1，否则 &rarr; 0</td></tr>
+  </table>
+  <p style="font-size:0.9rem; margin-top:0.5rem;">
+    constraint 模式下 answer_score 不直接加入 reward，而是作为约束项通过 &lambda;<sub>answer</sub> 调节。
+  </p>
+</div>
+
+<h3>5.3 复杂度 reward（code_complexity.py）</h3>
+<div class="card">
+  <p>每个指标通过 sigmoid 函数映射到 [0, 1]：</p>
+  <div class="formula">
+    sigmoid_decay(value, low, high) = 1 / (1 + exp(k &times; (value - midpoint)))<br>
+    &nbsp;&nbsp;其中 k = 6 / (high - low)，midpoint = (low + high) / 2
+  </div>
+  <p style="margin-top:0.5rem;">值低于 <code>low</code> &rarr; &asymp;1.0（简单，高 reward），高于 <code>high</code> &rarr; &asymp;0.0（复杂，低 reward）</p>
+
+  <h4 style="margin-top:1rem;">当前全局 sigmoid 锚点</h4>
+  <table>
+    <tr><th>指标</th><th>low</th><th>high</th><th>含义</th></tr>
+    <tr><td><code>cc_reward</code>（圈复杂度）</td><td>2.0</td><td>8.0</td><td>&le;2 &rarr; &asymp;1.0，&ge;8 &rarr; &asymp;0.0</td></tr>
+    <tr><td><code>sloc_reward</code>（代码行数）</td><td>5</td><td>25</td><td>&le;5 &rarr; &asymp;1.0，&ge;25 &rarr; &asymp;0.0</td></tr>
+    <tr><td><code>cog_reward</code>（认知复杂度）</td><td>2.0</td><td>12.0</td><td>&le;2 &rarr; &asymp;1.0，&ge;12 &rarr; &asymp;0.0</td></tr>
+  </table>
+
+  <div class="note" style="margin-top:1rem;">
+    <strong>锚点来源选择：</strong><br>
+    &bull; <code>compress_rates=null</code> &rarr; 读 <code>sigmoid_anchors</code> 配置（当前 <code>[2,8,5,25,2,12]</code>）<br>
+    &bull; <code>compress_rates=[0.8,0.6,0.4]</code> &rarr; 每题随机计算：<code>low = mean_val &times; rate</code>，<code>high = mean_val</code>，<code>sigmoid_anchors</code> 不生效
+  </div>
+</div>
+
+<h3>5.4 长度得分（index_prime.py）</h3>
+<div class="card">
+  <div class="formula">
+    expected_len = max_response_length - overlong_buffer_len = 20480 - 4096 = <strong>16384</strong><br>
+    overlong_cost = max(0, (actual_len - 16384) / 4096)<br>
+    len_score = -min(1.0, overlong_cost)&nbsp;&nbsp;&nbsp;<em style="color:var(--muted)">&isin; [-1, 0]</em>
+  </div>
+  <table>
+    <tr><th>实际长度</th><th>overlong_cost</th><th>len_score</th></tr>
+    <tr><td>&le; 16384</td><td>0</td><td>0.0 <span class="tag tag-green">无惩罚</span></td></tr>
+    <tr><td>18432（超 2048）</td><td>0.5</td><td>-0.5</td></tr>
+    <tr><td>&ge; 20480（超满）</td><td>&ge; 1.0</td><td>-1.0 <span class="tag tag-red">满惩罚</span></td></tr>
+  </table>
+  <p style="font-size:0.9rem; margin-top:0.5rem;">
+    与 format_score 同理：正常为 0，超长时为负数，直接加入 reward。不超长的样本不受影响，避免无差别的常数偏移。
+  </p>
+</div>
+
+<!-- ===== Reward 组装 ===== -->
+<h2>六、Reward 组装（index_prime.py）</h2>
+<div class="card">
+  <p>constraint 模式下，reward 只包含格式、复杂度和长度，<strong>不包含 answer_score</strong>：</p>
+  <div class="formula">
+    n = len(enabled_metrics)&nbsp;&nbsp;&nbsp;<em style="color:var(--muted)">当前 n=2（cc, cog）</em><br><br>
+    complexity_reward = (1/n) &times; &Sigma;(启用的复杂度 sigmoid reward)<br>
+    &nbsp;&nbsp;= 0.5 &times; cc_reward + 0.5 &times; cog_reward<br><br>
+    <strong>final_reward = format_score + complexity_reward + len_score</strong>
+  </div>
+
+  <h4 style="margin-top:1rem;">enabled_metrics 控制</h4>
+  <table>
+    <tr><th>配置</th><th>复杂度权重</th><th>效果</th></tr>
+    <tr><td><code>[cc, cog]</code> <span class="tag tag-green">当前</span></td><td>cc: 0.5, cog: 0.5</td><td>圈复杂度和认知复杂度等权</td></tr>
+    <tr><td><code>[cc, sloc, cog]</code></td><td>各 1/3</td><td>三项全开</td></tr>
+    <tr><td><code>[cog]</code></td><td>cog: 1.0</td><td>只优化认知复杂度</td></tr>
+    <tr><td><code>[]</code></td><td>无</td><td>不加复杂度 reward，只有格式和长度</td></tr>
+  </table>
+
+  <h4 style="margin-top:1rem;">reward 取值范围（当前配置）</h4>
+  <div class="formula">
+    format_score &isin; {-1, 0}<br>
+    complexity_reward &isin; [0, 1]&nbsp;&nbsp;&nbsp;<em style="color:var(--muted)">（均为 sigmoid &isin; [0,1] 的加权平均）</em><br>
+    len_score &isin; [-1, 0]<br><br>
+    final_reward &isin; [-2, 1]
+  </div>
+
+  <div class="note" style="margin-top:1rem;">
+    <strong>错误/超时/格式错误样本：</strong><code>final_reward = format_score + len_score</code>，不加复杂度项（因为解析不出代码或答案错误时无复杂度可算）。
+  </div>
+</div>
+
+<!-- ===== Constraint 约束 ===== -->
+<h2>七、Constrained Reward 组装（ray_trainer.py）</h2>
+<div class="card">
+  <p>在 reward 基础上叠加 Lagrangian 约束项：</p>
+  <div class="formula">
+    answer_cost = answer_score&nbsp;&nbsp;&nbsp;<em style="color:var(--muted)">仅在 EOS 位置写值，其余位置为 0</em><br><br>
+    <strong>constrained_reward = final_reward + &lambda;<sub>answer</sub> &times; answer_score</strong>
+  </div>
+
+  <h4 style="margin-top:1rem;">当前初始值展开（&lambda;<sub>answer</sub> = 0.1，b<sub>answer</sub> = 0.8）</h4>
+  <div class="formula">
+    = (format + complexity + len_score) + 1.0 &times; answer_score<br><br>
+    <em style="color:var(--muted)">answer_score=1 时：+1.0</em><br>
+    <em style="color:var(--muted)">answer_score=0 时：+0.0</em><br>
+    <em style="color:var(--muted)">GRPO 组内归一化后常数偏移抵消，等价于 &lambda;&times;(answer - b)</em>
+  </div>
+
+  <div class="note" style="margin-top:1rem;">
+    <strong>EOS-only 设计：</strong>reward 和 cost tensor 只在 EOS 位置有值，其余位置为 0。这是因为 pipeline 中多处使用 <code>tensor.sum(-1)</code> 来得到 sequence-level reward，非 EOS 位置的非零值会被错误累加。
+  </div>
+</div>
+
+<!-- ===== λ 更新 ===== -->
+<h2>八、&lambda; 更新规则</h2>
+<div class="card">
+  <p>每个训练步结束后，根据 batch 平均答案正确率更新 &lambda;<sub>answer</sub>：</p>
+  <div class="formula">
+    &lambda;<sub>answer</sub> = clamp(&lambda;<sub>answer</sub> - &eta; &times; (avg_answer_score - b<sub>answer</sub>), &nbsp;0, &nbsp;&lambda;<sub>max</sub>)
+  </div>
+  <pre><code>&lambda;_answer = clamp(&lambda;_answer - 0.01 &times; (avg_answer - 0.8),  0,  5.0)</code></pre>
+
+  <table>
+    <tr><th>情况</th><th>avg_answer vs b<sub>answer</sub></th><th>&lambda;<sub>answer</sub> 变化</th><th>效果</th></tr>
+    <tr>
+      <td><span class="tag tag-green">正确率达标</span></td>
+      <td>avg &gt; 0.8</td>
+      <td>&lambda; 减小 &rarr; 趋向 0</td>
+      <td>答案约束放松，模型可以更激进地优化复杂度</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-red">正确率不足</span></td>
+      <td>avg &lt; 0.8</td>
+      <td>&lambda; 增大 &rarr; 趋向 &lambda;<sub>max</sub></td>
+      <td>答案约束加强，拉回正确率</td>
+    </tr>
+  </table>
+
+  <h4 style="margin-top:1rem;">&lambda; 数据来源</h4>
+  <p style="font-size:0.9rem;">
+    <code>avg_answer_score</code> 来自 <code>reward_extra_infos_dict['answer_score']</code> 列表的均值，<strong>不从 cost tensor 求和</strong>。这避免了 token-level tensor 累加的误差。
+  </p>
+
+  <h4 style="margin-top:1rem;">控制台输出</h4>
+  <pre><code>[Constraint] step=5 lambda_answer=0.0920(avg_answer=0.600, b=0.8)</code></pre>
+</div>
+
+<!-- ===== Checkpoint ===== -->
+<h2>九、Checkpoint 持久化</h2>
+<div class="card">
+  <h3 style="margin-top:0;">9.1 &lambda; 保存/恢复</h3>
+  <p>&lambda; 值保存在 <code>data.pt</code> 中，与 dataloader 状态一起保存/恢复：</p>
+  <pre><code>constraint_lambdas: {lambda_answer: 0.1}</code></pre>
+  <p style="font-size:0.9rem; margin-top:0.5rem;">
+    当 <code>remove_previous_ckpt_in_save=True</code> 时，旧 step 的 <code>data.pt</code> 会和 actor/critic 一起被清理。
+  </p>
+
+  <h3 style="margin-top:1.5rem;">9.2 自动 HF 格式转换</h3>
+  <p>当 <code>convert_ckpt_dir</code> 和 <code>convert_ckpt_freq</code> 设置时，每 N 次 checkpoint 保存后自动将 FSDP 分片合并为 HuggingFace 格式：</p>
+  <div class="formula">
+    输出路径：{convert_ckpt_dir}/{JOB_ID}/global_step_{N}
+  </div>
+  <p style="font-size:0.9rem; margin-top:0.5rem;">
+    <strong>竞争安全设计：</strong>checkpoint 保存后，同步 <code>torch.load</code> 所有分片到内存（~16GB），然后异步合并保存。
+    即使 <code>delete_after_upload=True</code> 随后删除了本地分片文件，也不影响转换（数据已在内存）。
+    训练结束时 <code>executor.shutdown(wait=True)</code> 等待最后一次转换完成。
+  </p>
+</div>
+
+<!-- ===== TensorBoard ===== -->
+<h2>十、TensorBoard 监控指标</h2>
+<div class="card">
+  <h4>Constraint 模式专有指标</h4>
+  <table>
+    <tr><th>指标</th><th>含义</th></tr>
+    <tr><td><code>constraint/lambda_answer</code></td><td>&lambda;<sub>answer</sub> 实时值（唯一的 &lambda;）</td></tr>
+    <tr><td><code>constraint/avg_answer_score</code></td><td>batch 平均答案正确率</td></tr>
+  </table>
+
+  <h4 style="margin-top:1rem;">非 Constraint 模式专有指标</h4>
+  <table>
+    <tr><th>指标</th><th>含义</th></tr>
+    <tr><td><code>reward/complexity_combined</code></td><td>0.2&middot;cc + 0.3&middot;sloc + 0.5&middot;cog 加权复杂度</td></tr>
+    <tr><td><code>reward/overlong_penalty</code></td><td>超长惩罚值（&le; 0）</td></tr>
+  </table>
+
+  <h4 style="margin-top:1rem;">共享指标（所有模式）</h4>
+  <table>
+    <tr><th>指标</th><th>含义</th></tr>
+    <tr><td><code>reward/total</code></td><td>最终写入 token_level_scores 的 reward 总分</td></tr>
+    <tr><td><code>reward/answer_score</code></td><td>测试通过率</td></tr>
+    <tr><td><code>reward/format_score</code></td><td>格式得分</td></tr>
+    <tr><td><code>reward/cyclomatic_reward</code></td><td>圈复杂度 sigmoid reward</td></tr>
+    <tr><td><code>reward/sloc_reward</code></td><td>SLOC sigmoid reward</td></tr>
+    <tr><td><code>reward/cognitive_reward</code></td><td>认知复杂度 sigmoid reward</td></tr>
+    <tr><td><code>reward/len_score</code></td><td>长度得分均值（&le; 0，不超长为 0）</td></tr>
+    <tr><td><code>reward/overlong_cost</code></td><td>超长比例均值</td></tr>
+    <tr><td><code>reward/avg_cyclomatic</code></td><td>原始圈复杂度均值</td></tr>
+    <tr><td><code>reward/sloc</code></td><td>原始 SLOC 均值</td></tr>
+    <tr><td><code>reward/cognitive_complexity</code></td><td>原始认知复杂度均值</td></tr>
+    <tr><td><code>correct/*</code></td><td>仅正确样本的原始复杂度均值</td></tr>
+  </table>
+</div>
+
+<!-- ===== 代码位置 ===== -->
+<h2>十一、代码位置索引</h2>
+<div class="card">
+<table>
+  <tr><th>功能</th><th>文件</th><th>关键位置</th></tr>
+  <tr><td>启动脚本</td><td><code>a100_run_code_complexity.sh</code></td><td>全部参数</td></tr>
+  <tr><td>默认配置</td><td><code>verl/trainer/config/index_ppo_trainer.yaml</code></td><td><code>algorithm.constraint</code> 段</td></tr>
+  <tr><td>数据注入</td><td><code>verl/utils/dataset/rl_dataset.py</code></td><td><code>_inject_complexity_requirement()</code></td></tr>
+  <tr><td>单样本打分</td><td><code>verl/utils/reward_score/code_complexity.py</code></td><td><code>compute_score()</code></td></tr>
+  <tr><td>sigmoid 函数</td><td><code>verl/utils/reward_score/code_complexity.py</code></td><td><code>_sigmoid_decay()</code></td></tr>
+  <tr><td>reward 组装</td><td><code>verl/workers/reward_manager/index_prime.py</code></td><td><code>PrimeRewardManager.__call__()</code></td></tr>
+  <tr><td>answer_cost tensor</td><td><code>verl/workers/reward_manager/index_prime.py</code></td><td>EOS 位置写入 <code>answer_score - b_answer</code></td></tr>
+  <tr><td>&lambda; 初始化</td><td><code>verl/trainer/ppo/ray_trainer.py</code></td><td><code>RayPPOTrainer.__init__()</code></td></tr>
+  <tr><td>constrained reward</td><td><code>verl/trainer/ppo/ray_trainer.py</code></td><td><code>fit()</code> 中 <code>reward + lambda * answer_cost</code></td></tr>
+  <tr><td>&lambda; 更新</td><td><code>verl/trainer/ppo/ray_trainer.py</code></td><td><code>fit()</code> 中 dual variable update</td></tr>
+  <tr><td>checkpoint 保存</td><td><code>verl/trainer/ppo/ray_trainer.py</code></td><td><code>_save_checkpoint()</code></td></tr>
+  <tr><td>checkpoint 恢复</td><td><code>verl/trainer/ppo/ray_trainer.py</code></td><td><code>_load_checkpoint()</code></td></tr>
+  <tr><td>HF 格式转换</td><td><code>verl/utils/checkpoint/merge_fsdp_to_hf.py</code></td><td><code>load_fsdp_shards()</code> + <code>merge_and_save_hf()</code></td></tr>
+  <tr><td>metrics 上报</td><td><code>verl/trainer/ppo/ray_trainer.py</code></td><td><code>compute_reward_metrics()</code></td></tr>
+</table>
+</div>
+
+<p style="color:var(--muted); font-size:0.82rem; margin-top:2rem; text-align:center;">
+  更新时间：2026-04-28 &nbsp;|&nbsp; 参考论文：ConstrainedSQL (arXiv 2511.09693)
+</p>
+
+</div>
+</body>
+</html>

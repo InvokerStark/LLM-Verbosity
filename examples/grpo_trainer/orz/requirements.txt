@@ -1,0 +1,6 @@
+math-verify
+sympy
+sandbox_fusion
+openai
+opencv-python-headless==4.5.4.58
+json_repair

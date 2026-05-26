@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Coding Datasets for Complexity Compression</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 20px; color: #24292e; line-height: 1.6; }
+  h1 { border-bottom: 2px solid #e1e4e8; padding-bottom: 8px; }
+  h2 { border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; margin-top: 32px; }
+  h3 { margin-top: 24px; }
+  code { background: #f6f8fa; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+  pre { background: #f6f8fa; padding: 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { padding: 0; background: none; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+  th, td { border: 1px solid #d0d7de; padding: 8px 12px; text-align: left; }
+  th { background: #f6f8fa; font-weight: 600; }
+  tr:nth-child(even) { background: #f9fafb; }
+  .note { background: #ddf4ff; border-left: 4px solid #0969da; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  .good { background: #dafbe1; border-left: 4px solid #1a7f37; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  hr { border: none; border-top: 1px solid #e1e4e8; margin: 32px 0; }
+  ul { padding-left: 24px; }
+  li { margin: 4px 0; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.75em; font-weight: 600; margin-right: 4px; }
+  .tag-green { background: #dafbe1; color: #1a7f37; }
+  .tag-yellow { background: #fff8c5; color: #9a6700; }
+  .tag-blue { background: #ddf4ff; color: #0969da; }
+  .tag-red { background: #ffebe9; color: #cf222e; }
+</style>
+</head>
+<body>
+
+<h1>Coding Datasets for Complexity Compression Training</h1>
+
+<p>Goal: train model to generate <strong>correct + simple</strong> code. Datasets need: (1) non-trivial coding tasks, (2) test cases for correctness verification, (3) Python support.</p>
+
+<hr>
+
+<h2>1. Training Datasets</h2>
+
+<h3>1.1 TACO (Topics in Algorithmic COde generation)</h3>
+
+<table>
+  <tr><td style="width:140px"><strong>Source</strong></td><td>HuggingFace <code>BAAI/TACO</code></td></tr>
+  <tr><td><strong>Size</strong></td><td>25,443 train + 1,000 test</td></tr>
+  <tr><td><strong>Format</strong></td><td>Competitive programming, stdin/stdout + function-based mixed</td></tr>
+  <tr><td><strong>Difficulty</strong></td><td><span class="tag tag-green">EASY</span><span class="tag tag-yellow">MEDIUM</span><span class="tag tag-yellow">MEDIUM_HARD</span><span class="tag tag-red">HARD</span><span class="tag tag-red">VERY_HARD</span> with fine-grained labels + algorithmic topic tags (DP, graph, greedy, etc.)</td></tr>
+  <tr><td><strong>Test Cases</strong></td><td>Yes, <code>input_output</code> field with input/output pairs</td></tr>
+  <tr><td><strong>Language</strong></td><td>Python</td></tr>
+</table>
+
+<div class="good">
+  <strong>Recommended usage:</strong> Filter medium/hard problems (MEDIUM_HARD + HARD + VERY_HARD), estimated 10,000-15,000 usable samples. Difficulty labels allow precise control over complexity distribution.
+</div>
+
+<ul>
+  <li>Pros: large scale, difficulty-tagged, algorithmic topic labels, has test cases</li>
+  <li>Cons: some problems use stdin/stdout format (requires wrapping), solution quality varies</li>
+</ul>
+
+<h3>1.2 APPS (Automated Programming Progress Standard)</h3>
+
+<table>
+  <tr><td style="width:140px"><strong>Source</strong></td><td>HuggingFace <code>codeparrot/apps</code></td></tr>
+  <tr><td><strong>Size</strong></td><td>10,000 (5,000 train / 5,000 test)</td></tr>
+  <tr><td><strong>Format</strong></td><td>Problem description &rarr; complete Python solution, has <code>starter_code</code></td></tr>
+  <tr><td><strong>Difficulty</strong></td><td><span class="tag tag-green">Introductory (3,600)</span><span class="tag tag-yellow">Interview (5,000)</span><span class="tag tag-red">Competition (1,400)</span></td></tr>
+  <tr><td><strong>Test Cases</strong></td><td>Yes, <code>input_output</code> field</td></tr>
+  <tr><td><strong>Language</strong></td><td>Python</td></tr>
+</table>
+
+<div class="good">
+  <strong>Recommended usage:</strong> Use Interview + Competition tiers (~6,400 samples). Each problem has multiple correct solutions in <code>solutions</code> field &mdash; can directly compare solution complexity with radon, build preference pairs (complex vs. simple) for the same problem.
+</div>
+
+<ul>
+  <li>Pros: multiple solutions per problem enable complexity comparison, three difficulty tiers</li>
+  <li>Cons: some test cases incomplete, stdin/stdout format needs adaptation</li>
+</ul>
+
+<h3>1.3 CodeContests (DeepMind / AlphaCode)</h3>
+
+<table>
+  <tr><td style="width:140px"><strong>Source</strong></td><td>HuggingFace <code>deepmind/code_contests</code></td></tr>
+  <tr><td><strong>Size</strong></td><td>13,328 train / 117 validation / 165 test</td></tr>
+  <tr><td><strong>Format</strong></td><td>Competitive programming (Codeforces etc.), multiple correct + incorrect solutions per problem</td></tr>
+  <tr><td><strong>Difficulty</strong></td><td><span class="tag tag-yellow">Medium</span><span class="tag tag-red">Hard</span><span class="tag tag-red">Very Hard</span></td></tr>
+  <tr><td><strong>Test Cases</strong></td><td>Yes, <code>public_tests</code> + <code>private_tests</code> + <code>generated_tests</code> (most thorough)</td></tr>
+  <tr><td><strong>Language</strong></td><td>Multi-language (Python, C++, Java), C++ dominant</td></tr>
+</table>
+
+<div class="warn">
+  <strong>Note:</strong> Python solutions per problem fewer than C++. Competition-level problems may exceed Qwen3-8B capability. Need to filter for Python and verify solvability.
+</div>
+
+<ul>
+  <li>Pros: most thorough test suites (including generated tests), multiple solutions per problem, correct + incorrect solutions</li>
+  <li>Cons: C++ heavy, may be too hard for 8B model, large download</li>
+</ul>
+
+<h3>1.4 PIE (Performance Improving Edits)</h3>
+
+<table>
+  <tr><td style="width:140px"><strong>Source</strong></td><td>HuggingFace <code>madaan/pie-perf</code></td></tr>
+  <tr><td><strong>Size</strong></td><td>~thousands of code pairs</td></tr>
+  <tr><td><strong>Format</strong></td><td>Before/after pairs: slow code &rarr; optimized code</td></tr>
+  <tr><td><strong>Difficulty</strong></td><td><span class="tag tag-yellow">Medium</span><span class="tag tag-red">Hard</span></td></tr>
+  <tr><td><strong>Test Cases</strong></td><td>Yes (inherited from competitive programming sources)</td></tr>
+  <tr><td><strong>Language</strong></td><td>Python + C++</td></tr>
+</table>
+
+<div class="note">
+  <strong>Unique value:</strong> Directly contains paired examples of complex &rarr; simple code transformations. Can be used for SFT warmup before GRPO, giving the model an initial "simplification direction."
+</div>
+
+<ul>
+  <li>Pros: directly paired optimization examples, focus on code improvement</li>
+  <li>Cons: targets runtime performance (not explicitly complexity), C++ heavy, Python subset smaller</li>
+</ul>
+
+<hr>
+
+<h2>2. Supplementary Datasets</h2>
+
+<table>
+  <tr>
+    <th>Dataset</th><th>Source</th><th>Size</th><th>Format</th><th>Test Cases</th><th>Difficulty</th><th>Notes</th>
+  </tr>
+  <tr>
+    <td><strong>BigCodeBench</strong></td>
+    <td><code>bigcode/bigcodebench</code></td>
+    <td>1,140</td>
+    <td>Docstring &rarr; function, uses 139 Python libraries</td>
+    <td>Yes (avg 5.6/task)</td>
+    <td>Med-Hard</td>
+    <td>Real-world API orchestration tasks, complexity comes from multi-library composition</td>
+  </tr>
+  <tr>
+    <td><strong>xCodeEval</strong></td>
+    <td>HuggingFace</td>
+    <td>7.5k problems / 25M tests</td>
+    <td>Function-level + program-level, multi-task</td>
+    <td>Yes (25M total)</td>
+    <td>Mixed</td>
+    <td>11 languages, massive test suites, needs filtering for Python function tasks</td>
+  </tr>
+  <tr>
+    <td><strong>CodeNet</strong></td>
+    <td>IBM/Project_CodeNet</td>
+    <td>14M samples / 4k problems</td>
+    <td>Online judge submissions with verdict + runtime metadata</td>
+    <td>Yes</td>
+    <td>Easy-Hard</td>
+    <td>Massive scale. Multiple solutions per problem with runtime data for preference pair mining</td>
+  </tr>
+  <tr>
+    <td><strong>DS-1000</strong></td>
+    <td><code>xlangai/DS-1000</code></td>
+    <td>1,000</td>
+    <td>Data science code completion (NumPy, Pandas, etc.)</td>
+    <td>Yes</td>
+    <td>Medium</td>
+    <td>Vectorized one-liner vs. for-loop provides natural complexity compression targets</td>
+  </tr>
+  <tr>
+    <td><strong>ClassEval</strong></td>
+    <td>FudanSELab/ClassEval</td>
+    <td>100 classes / 412 methods</td>
+    <td>Class-level generation with method dependencies</td>
+    <td>Yes (4k+)</td>
+    <td>Med-Hard</td>
+    <td>Too small for training, useful for class-level complexity eval</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>3. Evaluation Datasets</h2>
+
+<table>
+  <tr>
+    <th>Dataset</th><th>Source</th><th>Size</th><th>Tests per Problem</th><th>Format</th><th>Notes</th>
+  </tr>
+  <tr>
+    <td><strong>HumanEval+</strong></td>
+    <td><code>evalplus/humanevalplus</code></td>
+    <td>164</td>
+    <td>600+ (80x augmented)</td>
+    <td>Function signature + docstring &rarr; body</td>
+    <td>Standard benchmark, most reliable test suites</td>
+  </tr>
+  <tr>
+    <td><strong>MBPP+</strong></td>
+    <td><code>evalplus/mbppplus</code></td>
+    <td>399</td>
+    <td>100+ (35x augmented)</td>
+    <td>NL description &rarr; Python function</td>
+    <td>Entry-level, complements HumanEval+ for simpler tasks</td>
+  </tr>
+  <tr>
+    <td><strong>LiveCodeBench</strong></td>
+    <td><code>livecodebench/livecodebench</code></td>
+    <td>400-500+</td>
+    <td>Yes</td>
+    <td>LeetCode/AtCoder/Codeforces (post-training cutoff)</td>
+    <td>Contamination-free, continuously growing</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>4. Test Case Generation Methods</h2>
+
+<p>For datasets without test cases (e.g., Evol-Instruct-Code, CodeAlpaca):</p>
+
+<table>
+  <tr><th>Method</th><th>Approach</th><th>Applicable When</th><th>Reliability</th></tr>
+  <tr>
+    <td><strong>LLM-generated pytest</strong></td>
+    <td>Use GPT-4/Claude to generate test cases from function signature + description, validate against reference solution</td>
+    <td>Have function description + at least one correct solution</td>
+    <td>Medium (need reference validation)</td>
+  </tr>
+  <tr>
+    <td><strong>Differential testing</strong></td>
+    <td>Run multiple correct solutions on random inputs; if all agree, adopt as test case</td>
+    <td>Have multiple correct solutions (APPS, CodeContests, CodeNet)</td>
+    <td>High</td>
+  </tr>
+  <tr>
+    <td><strong>Property-based (Hypothesis)</strong></td>
+    <td>Define invariants (e.g., sorted output, length preserved), auto-generate inputs</td>
+    <td>Functions with clear input/output contracts (sort, math, search)</td>
+    <td>High</td>
+  </tr>
+  <tr>
+    <td><strong>EvalPlus-style augmentation</strong></td>
+    <td>Type-aware input mutation + LLM-based tricky input generation, 35-80x more tests</td>
+    <td>Already have a few test cases, want to expand coverage</td>
+    <td>Very high</td>
+  </tr>
+  <tr>
+    <td><strong>Mutation testing</strong></td>
+    <td>Use mutmut/MutPy to mutate code, find surviving mutants, generate tests to kill them</td>
+    <td>Already have tests, want to improve coverage</td>
+    <td>High</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>5. Recommended Combination</h2>
+
+<div class="good">
+<strong>Training data:</strong>
+<ol>
+  <li><strong>TACO</strong> (medium_hard + hard + very_hard) &mdash; ~10-15k samples, primary source</li>
+  <li><strong>APPS</strong> (interview + competition) &mdash; ~6.4k samples, multiple solutions per problem</li>
+  <li><strong>kodcode</strong> (filtered solvable) &mdash; ~5k samples, current dataset</li>
+</ol>
+Total: ~20-25k high-quality training samples with test cases
+</div>
+
+<div class="note">
+<strong>Optional SFT warmup:</strong> PIE Python subset (~1-3k pairs), teach model "simpler is better" direction before GRPO
+</div>
+
+<div class="note">
+<strong>Evaluation:</strong> HumanEval+ (function-level, 164 problems) + LiveCodeBench (contamination-free)
+</div>
+
+<hr style="border-top: 3px double #e1e4e8; margin: 60px 0;">
+
+<h1>Coding 复杂度压缩训练数据集调研</h1>
+
+<p>目标: 训练模型生成 <strong>正确且简洁</strong> 的代码。数据集要求: (1) 编程任务不能过于简单, (2) 有 test case 验证正确性, (3) 支持 Python。</p>
+
+<hr>
+
+<h2>1. 训练数据集</h2>
+
+<h3>1.1 TACO (Topics in Algorithmic COde generation)</h3>
+
+<table>
+  <tr><td style="width:120px"><strong>来源</strong></td><td>HuggingFace <code>BAAI/TACO</code></td></tr>
+  <tr><td><strong>规模</strong></td><td>25,443 训练 + 1,000 测试</td></tr>
+  <tr><td><strong>格式</strong></td><td>竞赛编程，stdin/stdout + 函数调用混合</td></tr>
+  <tr><td><strong>难度</strong></td><td>EASY / MEDIUM / MEDIUM_HARD / HARD / VERY_HARD，有精细难度标签和算法主题标签（DP、图、贪心等）</td></tr>
+  <tr><td><strong>测试用例</strong></td><td>有，<code>input_output</code> 字段包含输入输出对</td></tr>
+  <tr><td><strong>语言</strong></td><td>Python</td></tr>
+</table>
+
+<div class="good">
+  <strong>推荐用法:</strong> 过滤中高难度题目（MEDIUM_HARD + HARD + VERY_HARD），预计 10,000-15,000 可用样本。难度标签支持精确控制复杂度分布。
+</div>
+
+<h3>1.2 APPS (Automated Programming Progress Standard)</h3>
+
+<table>
+  <tr><td style="width:120px"><strong>来源</strong></td><td>HuggingFace <code>codeparrot/apps</code></td></tr>
+  <tr><td><strong>规模</strong></td><td>10,000（5,000 训练 / 5,000 测试）</td></tr>
+  <tr><td><strong>格式</strong></td><td>问题描述 &rarr; 完整 Python 解答，含 <code>starter_code</code></td></tr>
+  <tr><td><strong>难度</strong></td><td>Introductory (3,600) / Interview (5,000) / Competition (1,400)</td></tr>
+  <tr><td><strong>测试用例</strong></td><td>有，<code>input_output</code> 字段</td></tr>
+  <tr><td><strong>语言</strong></td><td>Python</td></tr>
+</table>
+
+<div class="good">
+  <strong>独特价值:</strong> 每题有多个正确解（<code>solutions</code> 字段），可直接用 radon 计算复杂度，同题内配对（高复杂度 vs 低复杂度）构建偏好对。
+</div>
+
+<h3>1.3 CodeContests (DeepMind / AlphaCode)</h3>
+
+<table>
+  <tr><td style="width:120px"><strong>来源</strong></td><td>HuggingFace <code>deepmind/code_contests</code></td></tr>
+  <tr><td><strong>规模</strong></td><td>13,328 训练 / 117 验证 / 165 测试</td></tr>
+  <tr><td><strong>格式</strong></td><td>竞赛编程（Codeforces 等），含多个正确解和错误解</td></tr>
+  <tr><td><strong>难度</strong></td><td>中等~极难</td></tr>
+  <tr><td><strong>测试用例</strong></td><td>有，<code>public_tests</code> + <code>private_tests</code> + <code>generated_tests</code>（三层，最全面）</td></tr>
+  <tr><td><strong>语言</strong></td><td>多语言（Python / C++ / Java），C++ 为主</td></tr>
+</table>
+
+<div class="warn">
+  <strong>注意:</strong> Python 解较少，C++ 占主导。竞赛级难度可能超出 Qwen3-8B 能力。需筛选 Python 解并验证可解性。
+</div>
+
+<h3>1.4 PIE (Performance Improving Edits)</h3>
+
+<table>
+  <tr><td style="width:120px"><strong>来源</strong></td><td>HuggingFace <code>madaan/pie-perf</code></td></tr>
+  <tr><td><strong>规模</strong></td><td>数千对代码</td></tr>
+  <tr><td><strong>格式</strong></td><td>Before/After 配对：慢代码 &rarr; 优化代码</td></tr>
+  <tr><td><strong>难度</strong></td><td>中等~困难</td></tr>
+  <tr><td><strong>测试用例</strong></td><td>有（继承自竞赛编程来源）</td></tr>
+  <tr><td><strong>语言</strong></td><td>Python + C++</td></tr>
+</table>
+
+<div class="note">
+  <strong>独特价值:</strong> 直接包含 "复杂 &rarr; 简洁" 的代码变换配对。可用于 GRPO 前的 SFT warmup，给模型一个初始的简化方向。
+</div>
+
+<hr>
+
+<h2>2. 补充数据集</h2>
+
+<table>
+  <tr>
+    <th>数据集</th><th>来源</th><th>规模</th><th>格式</th><th>测试用例</th><th>难度</th><th>说明</th>
+  </tr>
+  <tr>
+    <td><strong>BigCodeBench</strong></td>
+    <td><code>bigcode/bigcodebench</code></td>
+    <td>1,140</td>
+    <td>Docstring &rarr; 函数，调用 139 个 Python 库</td>
+    <td>有（平均 5.6/题）</td>
+    <td>中~难</td>
+    <td>实际工程任务，复杂度来自多库组合</td>
+  </tr>
+  <tr>
+    <td><strong>xCodeEval</strong></td>
+    <td>HuggingFace</td>
+    <td>7.5k 题 / 25M tests</td>
+    <td>函数级 + 程序级，多任务</td>
+    <td>有（25M 总量）</td>
+    <td>混合</td>
+    <td>11 语言，需过滤 Python 函数级任务</td>
+  </tr>
+  <tr>
+    <td><strong>CodeNet</strong></td>
+    <td>IBM/Project_CodeNet</td>
+    <td>14M 提交 / 4k 题</td>
+    <td>OJ 提交，含判定结果 + 运行时间</td>
+    <td>有</td>
+    <td>易~难</td>
+    <td>同题多解 + 运行时间数据，适合挖掘偏好对</td>
+  </tr>
+  <tr>
+    <td><strong>DS-1000</strong></td>
+    <td><code>xlangai/DS-1000</code></td>
+    <td>1,000</td>
+    <td>数据科学代码补全（NumPy / Pandas 等）</td>
+    <td>有</td>
+    <td>中等</td>
+    <td>向量化 one-liner vs. for 循环 = 天然复杂度压缩场景</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>3. 评估数据集</h2>
+
+<table>
+  <tr>
+    <th>数据集</th><th>来源</th><th>规模</th><th>每题 test 数</th><th>格式</th><th>说明</th>
+  </tr>
+  <tr>
+    <td><strong>HumanEval+</strong></td>
+    <td><code>evalplus/humanevalplus</code></td>
+    <td>164</td>
+    <td>600+（80x 增强）</td>
+    <td>函数签名 + docstring &rarr; 函数体</td>
+    <td>标准评测，test 最可靠</td>
+  </tr>
+  <tr>
+    <td><strong>MBPP+</strong></td>
+    <td><code>evalplus/mbppplus</code></td>
+    <td>399</td>
+    <td>100+（35x 增强）</td>
+    <td>自然语言描述 &rarr; Python 函数</td>
+    <td>入门级，补充简单任务评测</td>
+  </tr>
+  <tr>
+    <td><strong>LiveCodeBench</strong></td>
+    <td><code>livecodebench/livecodebench</code></td>
+    <td>400-500+</td>
+    <td>有</td>
+    <td>LeetCode/AtCoder/Codeforces（训练数据截止后的题目）</td>
+    <td>无数据污染，持续更新</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>4. 无 test case 数据集的 test case 生成方法</h2>
+
+<table>
+  <tr><th>方法</th><th>做法</th><th>适用场景</th><th>可靠性</th></tr>
+  <tr>
+    <td><strong>LLM 生成 pytest</strong></td>
+    <td>用 GPT-4/Claude 从函数签名 + 描述生成测试，用参考解验证</td>
+    <td>有函数描述 + 至少一个正确解</td>
+    <td>中（需参考解验证）</td>
+  </tr>
+  <tr>
+    <td><strong>差异测试</strong></td>
+    <td>对多个正确解输入随机数据，所有解输出一致则采纳为 test case</td>
+    <td>有多个正确解（APPS / CodeContests / CodeNet）</td>
+    <td>高</td>
+  </tr>
+  <tr>
+    <td><strong>属性测试 (Hypothesis)</strong></td>
+    <td>定义不变量（如排序后有序、长度不变），自动生成输入</td>
+    <td>函数有明确输入输出契约（排序、数学、搜索）</td>
+    <td>高</td>
+  </tr>
+  <tr>
+    <td><strong>EvalPlus 式增强</strong></td>
+    <td>类型感知输入变异 + LLM 生成边界输入，扩增 35-80 倍</td>
+    <td>已有少量 test case，需要扩大覆盖率</td>
+    <td>很高</td>
+  </tr>
+  <tr>
+    <td><strong>变异测试</strong></td>
+    <td>用 mutmut 对代码做变异，找出未被杀死的变异体，针对性生成 test</td>
+    <td>已有 test，想提高覆盖率</td>
+    <td>高</td>
+  </tr>
+</table>
+
+<hr>
+
+<h2>5. 推荐组合方案</h2>
+
+<div class="good">
+<strong>训练数据:</strong>
+<ol>
+  <li><strong>TACO</strong>（medium_hard + hard + very_hard）&mdash; ~10-15k 样本，主力来源</li>
+  <li><strong>APPS</strong>（interview + competition）&mdash; ~6.4k 样本，每题多解可构建偏好对</li>
+  <li><strong>kodcode</strong>（过滤后 solvable）&mdash; ~5k 样本，当前已有数据</li>
+</ol>
+合计: ~20-25k 高质量训练样本，均自带 test case
+</div>
+
+<div class="note">
+<strong>可选 SFT warmup:</strong> PIE 的 Python 子集（~1-3k 对），在 GRPO 前教模型"简洁更好"的方向
+</div>
+
+<div class="note">
+<strong>评测:</strong> HumanEval+（函数级，164 题）+ LiveCodeBench（无数据污染）
+</div>
+
+</body>
+</html>

@@ -1,0 +1,2 @@
+--data.train_files=/workspace/data/kk/instruct/3ppl/train.parquet
+--data.val_files=/workspace/data/kk/instruct/3ppl/test.parquet

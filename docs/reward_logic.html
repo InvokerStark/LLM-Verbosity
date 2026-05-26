@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>Code Complexity Reward Logic</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 20px; color: #24292e; line-height: 1.6; }
+  h1 { border-bottom: 2px solid #e1e4e8; padding-bottom: 8px; }
+  h2 { border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; margin-top: 32px; }
+  h3 { margin-top: 24px; }
+  code { background: #f6f8fa; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+  pre { background: #f6f8fa; padding: 16px; border-radius: 6px; overflow-x: auto; }
+  pre code { padding: 0; background: none; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+  th, td { border: 1px solid #d0d7de; padding: 8px 12px; text-align: left; }
+  th { background: #f6f8fa; font-weight: 600; }
+  tr:nth-child(even) { background: #f9fafb; }
+  .formula { background: #fffbdd; border-left: 4px solid #f9c513; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #0969da; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  hr { border: none; border-top: 1px solid #e1e4e8; margin: 32px 0; }
+  ul { padding-left: 24px; }
+  li { margin: 4px 0; }
+  .source { color: #656d76; font-size: 0.9em; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.8em; font-weight: 600; }
+  .tag-mean { background: #ddf4ff; color: #0969da; }
+  .tag-nanmean { background: #dafbe1; color: #1a7f37; }
+  .tag-cond { background: #fff8c5; color: #9a6700; }
+</style>
+</head>
+<body>
+
+<h1>代码复杂度 Reward 逻辑</h1>
+
+<div class="formula">
+  <strong>最终奖励</strong><br>
+  <code>final_reward = answer_score + pass_ratio * complexity + overlong_reward</code><br>
+  <small>范围: [-0.5, 2.0]</small>
+</div>
+
+<hr>
+
+<h2>1. answer_score（正确性，二值）</h2>
+<p class="source">来源: <code>verl/utils/reward_score/code_complexity.py</code></p>
+
+<p>从模型生成结果中提取 <code>&lt;/think&gt;</code> 之后的最后一个代码块，提交到远程 sandbox 执行。</p>
+
+<ul>
+  <li><strong>stdin 任务</strong>：用每组输入运行代码，逐个比较 stdout 与期望输出（浮点容差 1e-9）。全部通过 = 1.0，任何失败或运行时错误 = 0.0</li>
+  <li><strong>pytest 任务</strong>：将代码和测试文件一起交给 <code>pytest test_code.py --tb=no -q</code> 运行，全部通过 = 1.0，否则 0.0</li>
+</ul>
+
+<p>取值: <strong>0.0 或 1.0</strong>（二值，全对或全错）</p>
+
+<hr>
+
+<h2>2. pass_ratio（测试用例通过比例）</h2>
+<p class="source">来源: <code>verl/utils/reward_score/code_complexity.py</code></p>
+
+<p>通过的测试用例占总数的比例，用作复杂度奖励的乘数。</p>
+
+<ul>
+  <li><strong>stdin 任务</strong>：<code>n_pass / n_total</code>（连续值 0~1）。遇到运行时错误直接归零。</li>
+  <li><strong>pytest 任务</strong>：解析 <code>pytest --tb=no -q</code> 的 stdout，提取 <code>X passed</code> 和 <code>Y failed</code>，计算 <code>n_passed / (n_passed + n_failed)</code>（连续值 0~1）。若解析失败则 fallback 到 answer_score（二值）。</li>
+</ul>
+
+<p>取值: <strong>[0.0, 1.0]</strong>（两种任务类型均为连续值）</p>
+
+<div class="note">
+  这让部分通过的代码也能获得复杂度奖励。例如 stdin 通过 3/5 个测试用例、代码简洁时得分为 <code>0 + 0.6 * complexity</code>；pytest 通过 7/10 个测试、代码简洁时得分为 <code>0 + 0.7 * complexity</code>。
+</div>
+
+<hr>
+
+<h2>3. complexity（复杂度压缩奖励）</h2>
+<p class="source">来源: <code>verl/utils/reward_score/code_complexity.py</code></p>
+
+<div class="note">
+  只要能提取到代码块就会计算（无论是否通过测试）。提取失败或代码语法错误时，原始指标 = NaN，奖励 = 0.0。
+</div>
+
+<p>本地使用 radon + cognitive_complexity 库分析代码，三个子指标分别通过 sigmoid 衰减映射到 [0, 1]：</p>
+
+<table>
+  <tr><th>子指标</th><th>权重</th><th>Sigmoid 区间</th><th>含义</th></tr>
+  <tr><td>cc_reward（圈复杂度）</td><td>0.2</td><td>2~8 &rarr; 0.95~0.05</td><td>分支越少越好</td></tr>
+  <tr><td>sloc_reward（源代码行数）</td><td>0.3</td><td>5~25 &rarr; 0.95~0.05</td><td>行数越少越好</td></tr>
+  <tr><td>cog_reward（认知复杂度）</td><td>0.5</td><td>2~12 &rarr; 0.95~0.05</td><td>认知负担越低越好</td></tr>
+</table>
+
+<pre><code>complexity = 0.2 * cc_reward + 0.3 * sloc_reward + 0.5 * cog_reward</code></pre>
+
+<p>Sigmoid 函数：</p>
+<pre><code>sigmoid_decay(v, low, high) = 1 / (1 + exp(6/(high-low) * (v - (low+high)/2)))</code></pre>
+
+<p>取值: <strong>[0, 1]</strong>，代码越简洁分数越高。</p>
+
+<h3>边界情况</h3>
+<table>
+  <tr><th>情况</th><th>原始指标</th><th>复杂度奖励</th></tr>
+  <tr><td>正常代码，解析成功</td><td>实际值</td><td>sigmoid 变换</td></tr>
+  <tr><td>没有代码块（截断/没有闭合 ```）</td><td>NaN</td><td>0.0</td></tr>
+  <tr><td>有代码块但语法错误</td><td>NaN</td><td>0.0</td></tr>
+  <tr><td>非 Python 语言</td><td>NaN</td><td>0.0</td></tr>
+  <tr><td>合法 Python，无函数（单行表达式）</td><td>CC=1, cog=0</td><td>~0.95</td></tr>
+</table>
+
+<hr>
+
+<h2>4. overlong_reward（超长惩罚）</h2>
+<p class="source">来源: <code>verl/workers/reward_manager/index_prime.py</code></p>
+
+<p>由 PrimeRewardManager 在 code_complexity 的分数之上叠加。</p>
+
+<pre><code>expected_len = max_response_length - overlong_buffer_len    # 20480 - 4096 = 16384
+exceed_len = actual_response_length - expected_len
+overlong_reward = min(-exceed_len / overlong_buffer_len * penalty_factor, 0)</code></pre>
+
+<p>当前配置: <code>buffer=4096, penalty_factor=0.5</code></p>
+
+<table>
+  <tr><th>实际长度</th><th>overlong_reward</th></tr>
+  <tr><td>&le; 16384</td><td>0.0</td></tr>
+  <tr><td>18432（超出 2048）</td><td>-0.25</td></tr>
+  <tr><td>20480（打满）</td><td>-0.5</td></tr>
+</table>
+
+<p>取值: <strong>[-0.5, 0]</strong>，只罚不奖。</p>
+
+<hr>
+
+<h2>各场景得分</h2>
+
+<table>
+  <tr><th>场景</th><th>任务类型</th><th>answer_score</th><th>pass_ratio</th><th>complexity</th><th>overlong</th><th>final</th></tr>
+  <tr><td>全部通过 + 简洁</td><td>stdin/pytest</td><td>1.0</td><td>1.0</td><td>~1.0</td><td>0</td><td>~2.0</td></tr>
+  <tr><td>全部通过 + 复杂</td><td>stdin/pytest</td><td>1.0</td><td>1.0</td><td>~0.0</td><td>0</td><td>~1.0</td></tr>
+  <tr><td>stdin 部分通过 (3/5) + 简洁</td><td>stdin</td><td>0.0</td><td>0.6</td><td>~1.0</td><td>0</td><td>~0.6</td></tr>
+  <tr><td>pytest 部分通过 (7/10) + 简洁</td><td>pytest</td><td>0.0</td><td>0.7</td><td>~1.0</td><td>0</td><td>~0.7</td></tr>
+  <tr><td>部分通过 + 复杂</td><td>stdin/pytest</td><td>0.0</td><td>0.6</td><td>~0.0</td><td>0</td><td>~0.0</td></tr>
+  <tr><td>全部失败</td><td>stdin/pytest</td><td>0.0</td><td>0.0</td><td>有值（记录）</td><td>0</td><td>0.0</td></tr>
+  <tr><td>运行时错误</td><td>stdin</td><td>0.0</td><td>0.0</td><td>有值（记录）</td><td>0</td><td>0.0</td></tr>
+  <tr><td>没有代码块</td><td>-</td><td>0.0</td><td>0.0</td><td>0 (NaN 原始值)</td><td>视长度</td><td>0 或负值</td></tr>
+  <tr><td>全部通过 + 超长</td><td>stdin/pytest</td><td>1.0</td><td>1.0</td><td>~0.8</td><td>-0.3</td><td>~1.5</td></tr>
+</table>
+
+<hr>
+
+<h2>TensorBoard 指标</h2>
+
+<p>标记说明: <span class="tag tag-mean">mean</span> = 全部样本均值, <span class="tag tag-nanmean">nanmean</span> = 排除 NaN 后均值（提取失败的不计入）, <span class="tag tag-cond">cond</span> = 仅统计全部通过的样本</p>
+
+<table>
+  <tr><th>TensorBoard 键名</th><th>来源字段</th><th>聚合方式</th><th>说明</th></tr>
+  <tr><td><code>reward/total</code></td><td>最终分数 tensor</td><td><span class="tag tag-mean">mean</span></td><td>最终 reward（含 overlong 惩罚）</td></tr>
+  <tr><td><code>reward/answer_score</code></td><td>answer_score</td><td><span class="tag tag-mean">mean</span></td><td>二值正确率（= 全通过率）</td></tr>
+  <tr><td><code>reward/pass_ratio</code></td><td>pass_ratio</td><td><span class="tag tag-mean">mean</span></td><td>测试用例通过比例（连续值）</td></tr>
+  <tr><td><code>reward/complexity_combined</code></td><td>complexity</td><td><span class="tag tag-mean">mean</span></td><td>加权 sigmoid 复杂度奖励 [0,1]，提取失败为 0</td></tr>
+  <tr><td><code>reward/cyclomatic_reward</code></td><td>cc_reward</td><td><span class="tag tag-mean">mean</span></td><td>圈复杂度的 sigmoid 值 [0,1]，提取失败为 0</td></tr>
+  <tr><td><code>reward/sloc_reward</code></td><td>sloc_reward</td><td><span class="tag tag-mean">mean</span></td><td>SLOC 的 sigmoid 值 [0,1]，提取失败为 0</td></tr>
+  <tr><td><code>reward/cognitive_reward</code></td><td>cog_reward</td><td><span class="tag tag-mean">mean</span></td><td>认知复杂度的 sigmoid 值 [0,1]，提取失败为 0</td></tr>
+  <tr><td><code>reward/avg_cyclomatic</code></td><td>avg_cyclomatic</td><td><span class="tag tag-nanmean">nanmean</span></td><td>原始平均圈复杂度，排除 NaN</td></tr>
+  <tr><td><code>reward/max_cyclomatic</code></td><td>max_cyclomatic</td><td><span class="tag tag-nanmean">nanmean</span></td><td>原始最大圈复杂度，排除 NaN</td></tr>
+  <tr><td><code>reward/sloc</code></td><td>sloc</td><td><span class="tag tag-nanmean">nanmean</span></td><td>原始源代码行数，排除 NaN</td></tr>
+  <tr><td><code>reward/cognitive_complexity</code></td><td>cognitive_complexity</td><td><span class="tag tag-nanmean">nanmean</span></td><td>原始认知复杂度，排除 NaN</td></tr>
+  <tr><td><code>reward/overlong_penalty</code></td><td>overlong_reward</td><td><span class="tag tag-mean">mean</span></td><td>超长惩罚 [-0.5, 0]</td></tr>
+  <tr><td><code>reward/think_tokens</code></td><td>think_token_count</td><td><span class="tag tag-mean">mean</span></td><td>&lt;think&gt; 部分 token 数</td></tr>
+  <tr><td><code>reward/answer_tokens</code></td><td>answer_token_count</td><td><span class="tag tag-mean">mean</span></td><td>回答部分 token 数</td></tr>
+  <tr><td><code>correct/avg_cyclomatic</code></td><td>avg_cyclomatic</td><td><span class="tag tag-cond">cond</span></td><td>仅全通过样本的平均圈复杂度</td></tr>
+  <tr><td><code>correct/max_cyclomatic</code></td><td>max_cyclomatic</td><td><span class="tag tag-cond">cond</span></td><td>仅全通过样本的最大圈复杂度</td></tr>
+  <tr><td><code>correct/sloc</code></td><td>sloc</td><td><span class="tag tag-cond">cond</span></td><td>仅全通过样本的源代码行数</td></tr>
+  <tr><td><code>correct/cognitive_complexity</code></td><td>cognitive_complexity</td><td><span class="tag tag-cond">cond</span></td><td>仅全通过样本的认知复杂度</td></tr>
+  <tr><td><code>reward/error</code></td><td>error</td><td><span class="tag tag-mean">mean</span></td><td>错误率（sandbox 异常）</td></tr>
+</table>
+
+<div class="note">
+  以上所有指标还有按数据源分组的变体，前缀为 <code>{data_source}/</code>，例如 <code>code_complexity/reward/answer_score</code>。
+</div>
+
+<hr>
+
+<h2>代码调用链路</h2>
+<ol>
+  <li><code>a100_run_code_complexity.sh</code> 提交任务到 A100-bd 集群</li>
+  <li><code>entry.sh</code> 拉取代码，将 <code>-T</code> 参数转为 Hydra <code>++</code> 覆盖</li>
+  <li><code>run_code_complexity.sh</code> 启动 <code>python3 -m verl.trainer.main_ppo</code>（GRPO 算法）</li>
+  <li><code>PrimeRewardManager</code>（<code>verl/workers/reward_manager/index_prime.py</code>）分发到评分器</li>
+  <li><code>_default_compute_score</code> 根据 <code>code_complexity</code> 数据源路由到 <code>code_complexity.compute_score</code></li>
+  <li><code>code_complexity._compute_score_inner</code>：提取代码 &rarr; 计算复杂度（始终） &rarr; 运行测试（sandbox） &rarr; 返回 score + extra_info</li>
+  <li><code>PrimeRewardManager</code> 叠加 overlong_reward，提取 extra_info 所有字段</li>
+  <li><code>compute_reward_metrics</code>（<code>ray_trainer.py</code>）聚合后写入 TensorBoard</li>
+</ol>
+
+</body>
+</html>
